@@ -154,23 +154,35 @@ const $ = id => document.getElementById(id);
 let MAX = 11, current = '';
 
 /* ---------- เรียก Apps Script (ผ่าน fetch) ---------- */
-const API_URL = 'https://script.google.com/macros/s/AKfycbwQjz1adhF18MaBTeN7A9VVpsD_nqVYIcvDV45Mp0RkpWmDIXQqfkfobY8_zXF-zbzo/exec';
+const API_URL = 'https://script.google.com/macros/s/AKfycbyL9v3NjB3bk6lkCo0xUPQSHtCTnAY6xFALc6oK54k55pMSzw_IInZDVnAN7iiJtR5p/exec';
 
 function getCode(){ try { return localStorage.getItem('quote_code') || ''; } catch(e){ return ''; } }
 function setCode(v){ try { localStorage.setItem('quote_code', v); } catch(e){} }
 
-async function run(fn, ...args){
-  let res, text;
-  try {
-    // ไม่ใส่ Content-Type เพื่อให้เป็น simple request (ไม่มี preflight) — Apps Script รองรับแบบนี้
-    res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ fn, args, code: getCode() }) });
-    text = await res.text();
-  } catch(e){
-    throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ต หรือการตั้งค่าเว็บแอป (ต้องเปิดให้ "ทุกคน" เข้าถึง)');
+async function send(payload){
+  // 1) POST (ไม่ตั้ง Content-Type = simple request) 2) ถ้าเชื่อมต่อไม่ได้ ลอง GET สำรอง
+  let lastErr;
+  for (const mode of ['POST', 'GET']){
+    try {
+      const res = mode === 'POST'
+        ? await fetch(API_URL, { method: 'POST', body: payload })
+        : await fetch(API_URL + '?p=' + encodeURIComponent(payload));
+      return await res.text();
+    } catch(e){ lastErr = e; }
   }
+  throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (' + (lastErr && lastErr.message || 'network') + ') — ลองเปิด ' + API_URL + ' ในแท็บใหม่ ต้องเห็นข้อความ {"ok":true,...}');
+}
+
+async function run(fn, ...args){
+  const text = await send(JSON.stringify({ fn, args, code: getCode() }));
   let j;
   try { j = JSON.parse(text); }
-  catch(e){ throw new Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง — ตรวจว่า Deploy เป็นเวอร์ชันล่าสุดและตั้ง "ผู้มีสิทธิ์เข้าถึง = ทุกคน"'); }
+  catch(e){
+    const login = /accounts\.google|ลงชื่อเข้าใช้|Sign in/i.test(text);
+    throw new Error(login
+      ? 'เว็บแอปยังต้องลงชื่อเข้าใช้ — ตั้ง "ผู้มีสิทธิ์เข้าถึง = ทุกคน" แล้ว Deploy เวอร์ชันใหม่'
+      : 'เซิร์ฟเวอร์ตอบกลับไม่ใช่ JSON — น่าจะยังไม่ได้ Deploy โค้ด Code.gs ตัวใหม่เป็น "เวอร์ชันใหม่" (ตอบกลับ: ' + text.replace(/\s+/g,' ').slice(0, 80) + ')');
+  }
   if (!j.ok){
     if (j.error === 'AUTH'){
       const c = prompt('ใส่รหัสเข้าใช้งาน');
@@ -341,13 +353,24 @@ async function exportPdf(){
 
 /* ---------- เริ่มต้น ---------- */
 ['date','creditDays','discount'].forEach(id => $(id).addEventListener('input', recalc));
-(async function init(){
+async function init(){
   try {
     const r = await run('apiInit');
     MAX = r.maxItems; $('maxItems').textContent = MAX; TODAY = r.today;
     newDoc(); renderList(r.list);
-  } catch(e){ toast(e.message, 'err'); }
-})();
+  } catch(e){
+    $('list').innerHTML = '';
+    const d = document.createElement('div');
+    d.style.cssText = 'color:var(--danger);font-size:14px;line-height:1.5';
+    d.textContent = e.message;
+    const b = document.createElement('button'); b.textContent = 'ลองเชื่อมต่อใหม่'; b.style.marginTop = '10px';
+    b.onclick = init;
+    $('list').append(d, b);
+    if (!TODAY){ TODAY = new Date().toISOString().slice(0,10); if (!$('itemBody').children.length) newDoc(); }
+    toast('เชื่อมต่อไม่สำเร็จ', 'err');
+  }
+}
+init();
 </script>
 </body>
 </html>
